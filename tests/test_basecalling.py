@@ -143,3 +143,64 @@ def test_alignment_bam_and_genomic_homopolymers(tmp_path: Path) -> None:
     assert np.isclose(stats["read_mapped"].hp_mae, 0.5)
     assert stats["read_unmapped"].mapped is False
     assert stats["read_unmapped"].identity == 0.0
+
+
+def test_dorado_model_loader_tensor_export_and_crf_loss(tmp_path: Path) -> None:
+    """Verify exact PyTorch DoradoCRFModel loading, .tensor save/load, and differentiable CRF NLL."""
+    import torch
+
+    from ncs.basecalling import (
+        DoradoCRFModel,
+        compress_and_upsample_stream,
+        crf_sequence_nll_loss,
+        dorado_normalize_signal,
+        load_dorado_tensor,
+        log_partition_crf,
+        save_dorado_tensor,
+    )
+    from ncs.config import DORADO_MODELS_DIR
+
+    # Test .tensor archive round-trip independently of downloaded models
+    t_orig = torch.randn(4, 3, dtype=torch.float32)
+    t_path = tmp_path / "dummy.tensor"
+    save_dorado_tensor(t_orig, t_path)
+    t_loaded = load_dorado_tensor(t_path)
+    assert torch.allclose(t_orig, t_loaded, atol=0.0)
+
+    # Test analog front-end compress + upsample shape preservation
+    sig = 90.0 + 20.0 * np.sin(np.linspace(0, 8 * np.pi, 1000))
+    for fe in ("fir_linear", "fir_cubic", "bessel_linear", "iad_linear"):
+        y_up = compress_and_upsample_stream(sig, q=3, frontend=fe)
+        assert y_up.shape == sig.shape
+        assert np.isfinite(y_up).all()
+    normed = dorado_normalize_signal(sig)
+    assert normed.dtype == np.float32
+    assert abs(float(np.median(normed))) < 1.0
+
+    # Test exact differentiable Bonito/Dorado CRF log-partition & NLL gradient flow
+    scores = torch.randn(20, 2, 4**4, requires_grad=True)  # state_len=3 -> 256 scores
+    log_z = log_partition_crf(scores, state_len=3, n_base=4, blank_score=2.0)
+    assert log_z.shape == (2,)
+    assert torch.isfinite(log_z).all()
+
+    targets = torch.tensor([[1, 2, 3, 4, 1, 2], [4, 3, 2, 1, 4, 0]], dtype=torch.long)
+    lengths = torch.tensor([6, 5], dtype=torch.long)
+    loss = crf_sequence_nll_loss(scores, targets, lengths, state_len=3, n_base=4, blank_score=2.0)
+    assert float(loss.item()) >= 0.0
+    loss.backward()
+    assert scores.grad is not None
+    assert torch.isfinite(scores.grad).all()
+    assert float(scores.grad.abs().sum().item()) > 0.0
+
+    # If fast@v4.1.0 is downloaded locally, test exact model load + export round-trip
+    fast_dir = DORADO_MODELS_DIR / "dna_r10.4.1_e8.2_400bps_fast@v4.1.0"
+    if fast_dir.is_dir():
+        model = DoradoCRFModel.from_dorado_dir(fast_dir)
+        x = torch.randn(1, 1, 250)
+        stem, logits = model(x)
+        assert stem.shape == (1, 96, 50)
+        assert logits.shape == (50, 1, 256)
+        exp_dir = model.export_dorado_dir(tmp_path / fast_dir.name)
+        model2 = DoradoCRFModel.from_dorado_dir(exp_dir)
+        for p1, p2 in zip(model.parameters(), model2.parameters()):
+            assert torch.equal(p1, p2)

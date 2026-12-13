@@ -18,10 +18,13 @@ Ground-up mathematical, algorithmic, and Lean 4 formal revamp of compressed sens
   - Greedy & model-based: OMP, Tree-OMP (La & Do), Normalized/Model-IHT, Normalized/Model-HTP, Matrix-free CoSaMP / Tree-CoSaMP / Levels-CoSaMP.
   - Convex & Analysis: FISTA-$\ell_1$, Multilevel Weighted-$\ell_1$, Group-$\ell_{2,1}$, Iteratively Reweighted $\ell_1$ (IRLS), Exact-Prox TV-FISTA, Chambolle-Pock PDHG (penalized & constrained Analysis-BPDN), and linear Tikhonov smoothing baselines.
   - Message passing & Plug-and-Play: D-AMP (Monte-Carlo Onsager divergence) and matrix-free PnP-ADMM.
-- **Dorado Basecalling & Cliveome Genomic Validation** (`ncs.basecalling`):
-  - Bit-exact `int16` `.pod5` round-trip writer preserving calibration/run metadata, Dorado `v0.9.6` wrapper (`fast@v4.1.0` & `hac@v4.1.0` for 4 kHz R10.4.1), single-pass low-RAM `minimap2 --eqx` alignment against Clive Brown's Flye v2.9 de novo Cliveome assembly (`flye.v29.cliveome.q20.ont.35x.fasta`), global self-consistency, homopolymer accuracy, and Data-Consistent Nullspace High-Pass Pore-Noise Dither (`NS-Dither`).
+- **Dorado Basecalling, Cliveome Validation & Fine-Tuning** (`ncs.basecalling`):
+  - Bit-exact `int16` `.pod5` round-trip writer, Dorado `v0.9.6` wrapper (`fast@v4.1.0` & `hac@v4.1.0`), single-pass low-RAM `minimap2 --eqx` alignment against Clive Brown's 2.95 Gb Flye v2.9 Cliveome assembly, Data-Consistent Nullspace Pore-Noise Dither (`NS-Dither`), and exact PyTorch [`DoradoCRFModel`](src/ncs/basecalling/dorado_model.py) + Phase 1 distillation / Phase 2 GPU CRF fine-tuning ([`finetune.py`](src/ncs/basecalling/finetune.py)) with `.tensor` export back into C++ Dorado.
 - **Machine-Checked Lean 4 Formalization** (`formal/`):
   - Zero-`sorry` Lean 4.16.0 / Mathlib proofs covering adjoint identities, Parseval tight frames, unbiased multilevel isometry, COLA Hann partition of unity, Coherence $\implies$ RIP $\implies$ NSP $\implies \ell_1$ exact recovery, the Uniform $q$-Decimation Blind-Spot Theorem, Hamilton Quaternion Cayley-Klein $SO(4)$ & Q-MROT butterfly orthogonality, 1-D TV global strong-convexity KKT optimality, Analysis-TV exact recovery via Strict TV-NSP, analog FIR DC sensitivity, Hybrid $D_2$ affine-ramp kernel, and 4-phase Quaternion Wavelet Parseval tight frame.
+- **Study Manuscript & Archived Reports**:
+  - Updated consolidated study: [`research/Nanopore_Compressed_Sensing_v2.md`](research/Nanopore_Compressed_Sensing_v2.md)
+  - Milestone reports & tables index: [`docs/reports/README.md`](docs/reports/README.md)
 
 ## Usage
 
@@ -43,6 +46,7 @@ uv run python -m ncs.experiments.generate_figures
 # Run Dorado basecalling + Cliveome genomic alignment validation (requires Dorado v0.9.6 + minimap2)
 uv run python -m ncs.experiments.validate_basecalling --n-reads 8
 uv run python -m ncs.experiments.validate_basecalling --n-reads 4 --hac-finalists
+uv run python -m ncs.experiments.finetune_dorado_poc --n-reads 8
 uv run python -m ncs.experiments.generate_basecalling_figures
 
 # Verify all Lean 4 machine-checked proofs

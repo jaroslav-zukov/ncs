@@ -285,5 +285,143 @@ def generate_basecalling_figure(
     return dest
 
 
+def generate_finetune_poc_figure(
+    poc_csv: Path | None = None,
+    fast_csv: Path | None = None,
+    out_path: Path | None = None,
+) -> Path:
+    """Create a 2-panel figure comparing Frozen, Iterative TV+NS-Dither, and Fine-Tuned Dorado."""
+    poc_path = poc_csv or (RESULTS_DIR / "dorado_finetune_poc_fast_v4.1.0.csv")
+    fast_path = fast_csv or (RESULTS_DIR / "basecalling_validation_fast_v4.1.0.csv")
+    dest = out_path or (FIGURES_DIR / "fig7_dorado_finetune_poc.png")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+
+    df_poc = pd.read_csv(poc_path)
+    df_fast = pd.read_csv(fast_path)
+
+    plt.rcParams.update(
+        {
+            "font.size": 9.5,
+            "axes.titlesize": 10.5,
+            "axes.labelsize": 9.5,
+            "axes.spines.top": False,
+            "axes.spines.right": False,
+            "figure.dpi": 180,
+        }
+    )
+
+    def _stats(sub: pd.DataFrame) -> tuple[float, float, float, float]:
+        m = sub[sub["genome_mapped"].astype(bool)]
+        return (
+            100.0 * float(sub["self_identity"].mean()),
+            100.0 * float(sub["genome_mapped"].astype(bool).mean()),
+            100.0 * float(m["genome_identity"].mean()) if len(m) else 0.0,
+            100.0 * float(m["genome_hp_exact"].mean()) if len(m) else 0.0,
+        )
+
+    raw_row = _stats(df_poc[df_poc["q"] == 1])
+    rows = [
+        ("q=2 FIR\nFrozen", *_stats(df_poc[(df_poc["q"] == 2) & (df_poc["regime"] == "frozen_dorado")]), "#94a3b8"),
+        ("q=2 FIR\nTV+Dither", *_stats(df_fast[(df_fast["q"] == 2) & (df_fast["method"] == "fir_lowpass + TV-FISTA + NS-Dither [COLA]")]), "#0f766e"),
+        ("q=2 FIR\nFine-Tuned*", *_stats(df_poc[(df_poc["q"] == 2) & (df_poc["regime"] == "finetuned_stem_rnn2")]), "#059669"),
+        ("q=3 FIR\nFrozen", *_stats(df_poc[(df_poc["q"] == 3) & (df_poc["frontend"] == "fir_cubic") & (df_poc["regime"] == "frozen_dorado")]), "#94a3b8"),
+        ("q=3 FIR\nTV+Dither", *_stats(df_fast[(df_fast["q"] == 3) & (df_fast["method"] == "fir_lowpass + TV-FISTA + NS-Dither [COLA]")]), "#0f766e"),
+        ("q=3 FIR\nFine-Tuned*", *_stats(df_poc[(df_poc["q"] == 3) & (df_poc["frontend"] == "fir_cubic") & (df_poc["regime"] == "finetuned_stem_rnn2")]), "#059669"),
+        ("q=3 Bessel-4\nFrozen", *_stats(df_poc[(df_poc["q"] == 3) & (df_poc["frontend"] == "bessel_linear") & (df_poc["regime"] == "frozen_dorado")]), "#cbd5e1"),
+        ("q=3 Bessel-4\nFine-Tuned*", *_stats(df_poc[(df_poc["q"] == 3) & (df_poc["frontend"] == "bessel_linear") & (df_poc["regime"] == "finetuned_stem_rnn2")]), "#2563eb"),
+    ]
+
+    fig, axes = plt.subplots(1, 2, figsize=(16.8, 5.4))
+    x = np.arange(len(rows))
+    labels = [r[0] for r in rows]
+    self_ids = [r[1] for r in rows]
+    map_rates = [r[2] for r in rows]
+    gen_ids = [r[3] for r in rows]
+    gen_hps = [r[4] for r in rows]
+    colors = [r[5] for r in rows]
+
+    # Panel A: Self-consistency & True Cliveome Genomic Identity
+    ax = axes[0]
+    w = 0.36
+    b1 = ax.bar(x - w / 2, self_ids, width=w, color=colors, alpha=0.92, label="Self-consistency vs. Raw Dorado")
+    b2 = ax.bar(
+        x + w / 2,
+        gen_ids,
+        width=w,
+        color=colors,
+        alpha=0.42,
+        edgecolor=colors,
+        linewidth=1.1,
+        hatch="///",
+        label="True Cliveome Identity (mapped reads)",
+    )
+    ax.axhline(raw_row[2], color="#111827", linestyle="--", linewidth=1.2, label=f"Raw fast@v4.1.0 vs. Cliveome ({raw_row[2]:.1f}%)")
+    for bar, val in zip(b1, self_ids):
+        ax.text(
+            bar.get_x() + bar.get_width() / 2 - 0.01,
+            val + 1.1,
+            f"{val:.1f}",
+            ha="center",
+            va="bottom",
+            fontsize=7.3,
+            fontweight="bold",
+        )
+    for bar, val, mrate in zip(b2, gen_ids, map_rates):
+        lbl = f"{val:.1f}" if mrate > 0 else "0% map"
+        y_off = max(val, 2.0) + 1.1 if mrate > 0 else 2.0
+        ax.text(
+            bar.get_x() + bar.get_width() / 2 + 0.02,
+            y_off,
+            lbl,
+            ha="center",
+            va="bottom",
+            fontsize=7.0,
+            color="#334155",
+        )
+    ax.set_xticks(x)
+    ax.set_xticklabels(labels, fontsize=8.0)
+    ax.set_ylim(0.0, 105.0)
+    ax.set_ylabel("Identity (%)")
+    ax.set_title("A. 85-Second CPU Stem+RNN2 Distillation vs. Frozen & Iterative CS\n(*Zero iterative CS solver at inference — native C++ Dorado)")
+    ax.grid(axis="y", alpha=0.25)
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.14), ncol=2, fontsize=7.8, frameon=True)
+
+    # Panel B: Cliveome Mapped Rate & Genomic Homopolymer Exact Match Rate
+    ax = axes[1]
+    b3 = ax.bar(x - w / 2, map_rates, width=w, color=colors, alpha=0.88, label="Cliveome Mapped Rate (%)")
+    b4 = ax.bar(
+        x + w / 2,
+        gen_hps,
+        width=w,
+        color=colors,
+        alpha=0.40,
+        edgecolor=colors,
+        linewidth=1.1,
+        hatch="...",
+        label="Genomic Homopolymer Exact (≥4 bp, %)",
+    )
+    ax.axhline(raw_row[3], color="#111827", linestyle="--", linewidth=1.2, label=f"Raw fast@v4.1.0 Genomic HP ({raw_row[3]:.1f}%)")
+    for bar, val in zip(b3, map_rates):
+        ax.text(bar.get_x() + bar.get_width() / 2, val + 1.1, f"{val:.0f}%", ha="center", va="bottom", fontsize=7.5, fontweight="bold")
+    for bar, val in zip(b4, gen_hps):
+        if val > 0:
+            ax.text(bar.get_x() + bar.get_width() / 2, val + 1.1, f"{val:.1f}%", ha="center", va="bottom", fontsize=7.1, color="#334155")
+    ax.set_xticks(x)
+    ax.set_xticklabels(labels, fontsize=8.0)
+    ax.set_ylim(0.0, 110.0)
+    ax.set_ylabel("Percentage (%)")
+    ax.set_title("B. Genomic Mappability & Homopolymer Recovery on Cliveome")
+    ax.grid(axis="y", alpha=0.25)
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.14), ncol=2, fontsize=7.8, frameon=True)
+
+    fig.tight_layout()
+    fig.savefig(dest, dpi=180, bbox_inches="tight")
+    plt.close(fig)
+    print(f"Saved fine-tuning PoC figure: {dest}", flush=True)
+    return dest
+
+
 if __name__ == "__main__":
     generate_basecalling_figure()
+    if (RESULTS_DIR / "dorado_finetune_poc_fast_v4.1.0.csv").exists():
+        generate_finetune_poc_figure()
